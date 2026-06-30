@@ -185,8 +185,6 @@ ge2o:
 
 ## 部署安装
 
-### 方式一：源码构建
-
 ```shell
 git clone https://github.com/ArongWang/go-emby2openlist.git
 cd go-emby2openlist
@@ -216,38 +214,6 @@ docker image prune -f
 ```
 
 > 首次部署可参考[核心配置说明](https://github.com/AmbitiousJun/go-emby2openlist/issues/108#issuecomment-2928599051)先跑通，再按需补充其他项。更新后请对比 `config-example.yml` 是否有新增配置。
-
-### 方式二：使用官方镜像
-
-在目录下准备 `config.yml` 和 `docker-compose.yml`：
-
-```yaml
-version: "3.1"
-services:
-  go-emby2openlist:
-    image: ambitiousjun/go-emby2openlist:v2.8.0
-    environment:
-      - TZ=Asia/Shanghai
-      - GIN_MODE=release
-    container_name: go-emby2openlist
-    restart: always
-    volumes:
-      - ./config.yml:/app/config.yml
-      - ./ssl:/app/ssl
-      - ./custom-js:/app/custom-js
-      - ./custom-css:/app/custom-css
-      - ./lib:/app/lib
-      - ./openlist-local-tree:/app/openlist-local-tree
-    ports:
-      - 8095:8095
-      - 8094:8094
-```
-
-```shell
-docker-compose up -d
-```
-
-> 本仓库的性能优化需自行构建镜像；官方镜像为上游 v2.8.0 原版。
 
 ---
 
