@@ -483,6 +483,3 @@ HTTP 状态码固定为 `200`，通过 body 判断结果。
    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=AmbitiousJun/go-emby2openlist&type=Date" />
  </picture>
 </a>
-
-
-docker run -d -p 8060:8080 -v $PWD/config:/config --name metatube ghcr.io/metatube-community/metatube-server:latest -dsn /config/metatube.db

@@ -9,3 +9,7 @@ openlist-local-tree
 /lib/
 dist
 **/node_modules/
+
+# 本地文档与 MCP 工具目录，不参与版本管理
+docs/
+mcp/
