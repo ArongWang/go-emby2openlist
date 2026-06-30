@@ -5,10 +5,10 @@
 </div>
 
 <div align="center">
-  <a href="https://github.com/AmbitiousJun/go-emby2openlist/tree/v2.8.0"><img src="https://img.shields.io/github/v/tag/AmbitiousJun/go-emby2openlist" alt="version" /></a>
-  <a href="https://hub.docker.com/r/ambitiousjun/go-emby2openlist/tags"><img src="https://img.shields.io/docker/image-size/ambitiousjun/go-emby2openlist/v2.8.0" alt="docker size" /></a>
-  <a href="https://github.com/AmbitiousJun/go-emby2openlist"><img src="https://img.shields.io/github/stars/AmbitiousJun/go-emby2openlist" alt="stars" /></a>
-  <a href="https://github.com/AmbitiousJun/go-emby2openlist"><img src="https://img.shields.io/github/license/AmbitiousJun/go-emby2openlist" alt="license" /></a>
+  <a href="https://github.com/ArongWang/go-emby2openlist"><img src="https://img.shields.io/github/v/tag/ArongWang/go-emby2openlist" alt="version" /></a>
+  <a href="https://github.com/ArongWang/go-emby2openlist/actions"><img src="https://img.shields.io/github/actions/workflow/status/ArongWang/go-emby2openlist/docker.yml" alt="build" /></a>
+  <a href="https://github.com/ArongWang/go-emby2openlist"><img src="https://img.shields.io/github/stars/ArongWang/go-emby2openlist" alt="stars" /></a>
+  <a href="https://github.com/ArongWang/go-emby2openlist"><img src="https://img.shields.io/github/license/ArongWang/go-emby2openlist" alt="license" /></a>
 </div>
 
 ---
@@ -374,10 +374,10 @@ HTTP 200，通过 body 判断结果：
 
 ## Star History
 
-<a href="https://star-history.com/#AmbitiousJun/go-emby2openlist&Date">
+<a href="https://star-history.com/#ArongWang/go-emby2openlist&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=AmbitiousJun/go-emby2openlist&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=AmbitiousJun/go-emby2openlist&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=AmbitiousJun/go-emby2openlist&type=Date" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ArongWang/go-emby2openlist&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=ArongWang/go-emby2openlist&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=ArongWang/go-emby2openlist&type=Date" />
   </picture>
 </a>
