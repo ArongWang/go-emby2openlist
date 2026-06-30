@@ -86,7 +86,7 @@ func Redirect2OpenlistLink(c *gin.Context) {
 	}
 
 	// 3 请求资源在 Emby 中的 Path 参数
-	embyPath, err := getEmbyFileLocalPath(itemInfo)
+	embyPath, err := getEmbyFileLocalPathCached(itemInfo)
 	if checkErr(c, err) {
 		return
 	}
@@ -105,16 +105,21 @@ func Redirect2OpenlistLink(c *gin.Context) {
 		return
 	}
 
-	// 5 如果是本地地址, 回源处理
+	// 5 如果是本地地址, 交还 Emby 原逻辑
 	if config.C.Emby.IsLocalMediaPath(embyPath) {
-		logs.Info("本地媒体: %s, 回源处理", embyPath)
-		newUri := strings.Replace(c.Request.RequestURI, "stream", "original", 1)
-		newUri = strings.Replace(newUri, "universal", "original", 1)
-		c.Redirect(http.StatusTemporaryRedirect, newUri)
+		logs.Info("本地媒体: %s, 交还 Emby 原逻辑", embyPath)
+		handBackToEmby(c)
 		return
 	}
 
-	// 6 请求 openlist 资源
+	// 6 不在 mount-path / emby2openlist 范围内的路径, 跳过所有代理逻辑, 交还 Emby 原逻辑
+	if !path.NeedsOpenlistProxy(embyPath) {
+		logs.Info("路径无需 openlist 代理, 交还 Emby 原逻辑: %s", embyPath)
+		handBackToEmby(c)
+		return
+	}
+
+	// 7 请求 openlist 资源
 	fi := openlist.FetchInfo{
 		Header:       c.Request.Header.Clone(),
 		UseTranscode: useTranscode,
@@ -182,17 +187,47 @@ func ProxyOriginalResource(c *gin.Context) {
 		return
 	}
 
-	embyPath, err := getEmbyFileLocalPath(itemInfo)
+	embyPath, err := getEmbyFileLocalPathCached(itemInfo)
 	if checkErr(c, err) {
 		return
 	}
 
-	// 如果是本地媒体, 代理回源
+	// 如果是本地媒体, 交还 Emby 原逻辑
 	if config.C.Emby.IsLocalMediaPath(embyPath) {
-		ProxyOrigin(c)
+		passThroughToEmby(c)
+		return
+	}
+	// 不在 mount-path / emby2openlist 范围内的路径, 跳过代理逻辑
+	if !path.NeedsOpenlistProxy(embyPath) {
+		logs.Info("路径无需 openlist 代理, 交还 Emby 原逻辑: %s", embyPath)
+		passThroughToEmby(c)
 		return
 	}
 	Redirect2OpenlistLink(c)
+}
+
+// handBackToEmby 将当前请求交还 Emby 原逻辑, 不再走 openlist 直链代理
+func handBackToEmby(c *gin.Context) {
+	uri := strings.ToLower(c.Request.RequestURI)
+	if strings.Contains(uri, "/stream") || strings.Contains(uri, "/universal") {
+		redirectStreamToEmbyOriginal(c)
+		return
+	}
+	passThroughToEmby(c)
+}
+
+// redirectStreamToEmbyOriginal 将 stream/universal 请求重定向到 Emby original 接口
+func redirectStreamToEmbyOriginal(c *gin.Context) {
+	newUri := strings.Replace(c.Request.RequestURI, "stream", "original", 1)
+	newUri = strings.Replace(newUri, "universal", "original", 1)
+	c.Header(cache.HeaderKeyExpired, "-1")
+	c.Redirect(http.StatusTemporaryRedirect, newUri)
+}
+
+// passThroughToEmby 透传请求到 Emby 源服务器, 不参与缓存
+func passThroughToEmby(c *gin.Context) {
+	c.Header(cache.HeaderKeyExpired, "-1")
+	ProxyOrigin(c)
 }
 
 // checkErr 检查 err 是否为空

@@ -47,6 +47,7 @@ var preCacheChan = make(chan *respCache, MaxCacheNum)
 var cacheHandleWaitGroup = sync.WaitGroup{}
 
 func init() {
+	initCacheWorkers()
 	go loopMaintainCache()
 }
 
@@ -97,6 +98,7 @@ func loopMaintainCache() {
 			cacheHandleWaitGroup.Done()
 		case <-timer.C:
 			cleanCache()
+			cleanRedirectCache()
 		}
 	}
 }
@@ -109,9 +111,17 @@ func getCache(cacheKey string) (*respCache, bool) {
 	return nil, false
 }
 
-// putCache 设置缓存
+// putCache 设置缓存（异步提交到 worker 池）
 func putCache(cacheKey string, c *gin.Context, respBody []byte, respHeader respHeader) {
 	if cacheKey == "" || c == nil || respBody == nil {
+		return
+	}
+	enqueueCache(cacheKey, c.Writer.Status(), respBody, respHeader)
+}
+
+// putCacheDirect 将缓存对象写入 preCacheChan，由 loopMaintainCache 维护到 cacheMap
+func putCacheDirect(cacheKey string, code int, respBody []byte, respHeader respHeader) {
+	if cacheKey == "" || respBody == nil {
 		return
 	}
 
@@ -132,7 +142,7 @@ func putCache(cacheKey string, c *gin.Context, respBody []byte, respHeader respH
 	}
 
 	rc := &respCache{
-		code:     c.Writer.Status(),
+		code:     code,
 		body:     respBody,
 		cacheKey: cacheKey,
 		expired:  expiredMillis,
@@ -141,14 +151,14 @@ func putCache(cacheKey string, c *gin.Context, respBody []byte, respHeader respH
 
 	// 依据先进先淘汰原则, 将最新缓存放入预缓存通道中
 	cacheHandleWaitGroup.Add(1)
-	doneOnce := sync.OnceFunc(cacheHandleWaitGroup.Done)
 	for {
 		select {
 		case preCacheChan <- rc:
 			return
 		default:
 			<-preCacheChan
-			doneOnce()
+			// 被淘汰的缓存未进入 cacheMap, 需补偿其 WaitGroup
+			cacheHandleWaitGroup.Done()
 		}
 	}
 }

@@ -18,6 +18,25 @@ func IsRemote(path string) bool {
 	return u.Host != ""
 }
 
+// HasPathPrefix 判断路径 p 是否以 prefix 作为「路径段」前缀
+//
+// 与 strings.HasPrefix 不同, 该函数要求前缀在路径分隔符 ('/') 边界处对齐,
+// 避免 /data/local 误匹配 /data/local-cloud 这类兄弟目录
+func HasPathPrefix(p, prefix string) bool {
+	if prefix == "" {
+		return false
+	}
+	if !strings.HasPrefix(p, prefix) {
+		return false
+	}
+	// 完全相等, 或前缀本身以 '/' 结尾时直接命中
+	if len(p) == len(prefix) || strings.HasSuffix(prefix, "/") {
+		return true
+	}
+	// 否则要求紧随前缀的字符是路径分隔符
+	return p[len(prefix)] == '/'
+}
+
 // TransferSlash 将传递的路径的斜杠转换为正斜杠
 //
 // 如果传递的参数不是一个路径, 不作任何处理

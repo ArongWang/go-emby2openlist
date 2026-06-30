@@ -207,19 +207,10 @@ func Fetch(uri, method string, header http.Header, body map[string]any, v any, c
 
 // addMainApiRunner 添加主 api 请求标记
 func addMainApiRunner() {
-	walkWaiterMu.Lock()
-	mainApiRunnerCount++
-	walkWaiterMu.Unlock()
+	AcquireProxy()
 }
 
 // removeMainApiRunner 移除主 api 请求标记
 func removeMainApiRunner() {
-	walkWaiterMu.Lock()
-	if mainApiRunnerCount > 0 {
-		mainApiRunnerCount--
-	}
-	if mainApiRunnerCount == 0 {
-		walkWaiter.Broadcast()
-	}
-	walkWaiterMu.Unlock()
+	ReleaseProxy()
 }

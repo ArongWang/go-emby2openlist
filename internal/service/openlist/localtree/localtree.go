@@ -1,11 +1,13 @@
 package localtree
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"time"
 
 	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/config"
+	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/service/openlist"
 	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/util/logs"
 	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/util/logs/colors"
 )
@@ -57,18 +59,26 @@ func doSync(s *Synchronizer, prefix string, apiRefreshFlag bool) error {
 	return nil
 }
 
-// startSync 立即同步一次目录树, 并开始定时扫描同步变更
+// startSync 在系统空闲时同步目录树, 并开始定时扫描同步变更
 func startSync(s *Synchronizer) {
-	if err := doSync(s, "", false); err != nil {
-		logf(colors.Red, "同步失败: %v", err)
+	runSyncWhenIdle := func() {
+		idle := openlist.DefaultIdleBeforeSync
+		logf(colors.Blue, "等待相对空闲 (连续 %v 内 openlist API 并发低于 %d) 后启动同步...", idle, openlist.ProxyBusyThreshold)
+		if err := openlist.WaitRelativeIdleFor(context.Background(), idle); err != nil {
+			logf(colors.Red, "等待空闲失败: %v", err)
+			return
+		}
+		if err := doSync(s, "", false); err != nil {
+			logf(colors.Red, "同步失败: %v", err)
+		}
 	}
+
+	runSyncWhenIdle()
 
 	d := time.Minute * time.Duration(config.C.Openlist.LocalTreeGen.RefreshInterval)
 	timer := time.NewTicker(d)
 	for range timer.C {
-		if err := doSync(s, "", false); err != nil {
-			logf(colors.Red, "同步失败: %v", err)
-		}
+		runSyncWhenIdle()
 	}
 }
 

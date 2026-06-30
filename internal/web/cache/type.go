@@ -10,14 +10,33 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// maxBufferableBodySize 响应体可缓冲的最大大小 (Byte)
+//
+// 超过该阈值的响应 (如直接回源的媒体流) 会停止缓冲, 避免高并发回源时 OOM
+const maxBufferableBodySize = 16 * 1024 * 1024
+
 // respCacheWriter 自定义的请求响应器
 type respCacheWriter struct {
 	gin.ResponseWriter               // gin 原始的响应器
 	body               *bytes.Buffer // gin 回写响应时, 同步缓存
+	skipCache          bool          // 标记该响应不参与缓存 (响应体过大或被显式禁用缓存)
 }
 
 func (rcw *respCacheWriter) Write(b []byte) (int, error) {
-	rcw.body.Write(b)
+	if !rcw.skipCache {
+		switch {
+		// 显式标记 Expired: -1 的响应不缓存, 无需缓冲响应体
+		case rcw.ResponseWriter.Header().Get(HeaderKeyExpired) == "-1":
+			rcw.skipCache = true
+			rcw.body.Reset()
+		// 响应体超过可缓冲上限, 放弃缓冲, 避免大文件回源时占用大量内存
+		case rcw.body.Len()+len(b) > maxBufferableBodySize:
+			rcw.skipCache = true
+			rcw.body.Reset()
+		default:
+			rcw.body.Write(b)
+		}
+	}
 	return rcw.ResponseWriter.Write(b)
 }
 

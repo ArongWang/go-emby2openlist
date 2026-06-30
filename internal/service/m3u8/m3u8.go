@@ -50,7 +50,6 @@ func PushPlaylistAsync(info Info) {
 	}
 	info = Info{OpenlistPath: info.OpenlistPath, TemplateId: info.TemplateId}
 	preChanHandlingGroup.Add(1)
-	doneOnce := sync.OnceFunc(preChanHandlingGroup.Done)
 	go func() {
 		for {
 			select {
@@ -58,8 +57,8 @@ func PushPlaylistAsync(info Info) {
 				return
 			default:
 				<-preMaintainInfoChan
-				// 从通道中淘汰旧元素, 通道总大小不会改变
-				doneOnce()
+				// 被淘汰的任务未处理, 需补偿其 WaitGroup
+				preChanHandlingGroup.Done()
 			}
 		}
 	}()

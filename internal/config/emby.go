@@ -8,6 +8,7 @@ import (
 	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/util/logs"
 	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/util/maps"
 	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/util/strs"
+	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/util/urls"
 )
 
 // PeStrategy 代理异常策略类型
@@ -111,8 +112,9 @@ func (e *Emby) Init() error {
 
 // IsLocalMediaPath 判断路径是否为本地媒体路径
 func (e *Emby) IsLocalMediaPath(p string) bool {
+	p = urls.TransferSlash(p)
 	for _, root := range e.LocalMediaRoots {
-		if strings.HasPrefix(p, root) {
+		if urls.HasPathPrefix(p, urls.TransferSlash(root)) {
 			return true
 		}
 	}

@@ -1,6 +1,7 @@
 package openlist
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -24,24 +25,18 @@ type Walker[T any] struct {
 
 // walkWaiter 用于当客户端需要请求 openlist 时, 暂时阻塞所有 walk 操作
 var (
-	walkWaiterMu       = sync.Mutex{}
-	walkWaiter         = sync.NewCond(&walkWaiterMu)
-	mainApiRunnerCount = 0
+	walkWaiterMu = sync.Mutex{}
+	walkWaiter   = sync.NewCond(&walkWaiterMu)
 )
 
-// waitForMainComplete 阻塞等待主 api 请求完毕
+// waitForMainComplete 阻塞等待代理/客户端优先请求降到繁忙阈值以下
 func waitForMainComplete() {
-	walkWaiterMu.Lock()
-	var flag bool
-	for mainApiRunnerCount > 0 {
-		logs.Info("优先处理客户端 fs 请求, openlist walk 暂停...")
-		flag = true
-		walkWaiter.Wait()
+	if !ProxyBusy() {
+		return
 	}
-	if flag {
-		logs.Info("openlist walk 继续运行")
-	}
-	walkWaiterMu.Unlock()
+	logs.Info("优先处理代理请求, openlist 目录树 walk 暂停...")
+	_ = WaitProxyBelowBusy(context.Background())
+	logs.Info("openlist 目录树 walk 继续运行")
 }
 
 // FetchFsList 请求 openlist "/api/fs/list" 接口, 支持分页

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/util/logs"
+	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/util/urls"
 )
 
 type Path struct {
@@ -37,4 +38,29 @@ func (p *Path) MapEmby2Openlist(embyPath string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// MatchesOpenlistProxy 判断 emby 媒体路径是否属于需要走 openlist 直链代理的范围
+//
+// 命中 mount-path 前缀或 emby2openlist 映射前缀时返回 true
+func (p *Path) MatchesOpenlistProxy(embyPath string) bool {
+	embyPath = urls.TransferSlash(embyPath)
+	mount := urls.TransferSlash(C.Emby.MountPath)
+
+	if mount != "" && urls.HasPathPrefix(embyPath, mount) {
+		return true
+	}
+
+	rel := embyPath
+	if mount != "" {
+		rel = strings.TrimPrefix(embyPath, mount)
+	}
+
+	for _, cfg := range p.emby2OpenlistArr {
+		ep := cfg[0]
+		if urls.HasPathPrefix(rel, ep) || urls.HasPathPrefix(embyPath, ep) {
+			return true
+		}
+	}
+	return false
 }

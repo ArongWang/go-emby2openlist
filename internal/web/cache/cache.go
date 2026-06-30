@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,6 +96,11 @@ func RequestCacher() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		if re, ok := getRedirectCache(cacheKey); ok {
+			c.Redirect(re.code, re.location)
+			c.Abort()
+			return
+		}
 
 		// 4 使用自定义的响应器
 		customWriter := &respCacheWriter{body: &bytes.Buffer{}, ResponseWriter: c.Writer}
@@ -120,8 +126,39 @@ func RequestCacher() gin.HandlerFunc {
 		defer header.Del(HeaderKeySpace)
 		defer header.Del(HeaderKeySpaceKey)
 
-		go putCache(cacheKey, c, append([]byte(nil), customWriter.body.Bytes()...), respHeader)
+		statusCode := c.Writer.Status()
+		// 302 直链跳转走轻量缓存，不占 body 配额
+		// 重定向响应不写入 body 缓存（即使 Location 为空也直接返回，避免缓存无效的空跳转）
+		if https.IsRedirectCode(statusCode) {
+			if loc := header.Get("Location"); loc != "" {
+				putRedirectCache(cacheKey, statusCode, loc, parseExpiredMillis(respHeader.expired))
+			}
+			return
+		}
+
+		// 响应体过大或被显式禁用缓存（如媒体流回源），跳过 body 缓存
+		if customWriter.skipCache {
+			return
+		}
+
+		putCache(cacheKey, c, append([]byte(nil), customWriter.body.Bytes()...), respHeader)
 	}
+}
+
+// parseExpiredMillis 解析 Expired 响应头为毫秒时间戳
+func parseExpiredMillis(expiredHeader string) int64 {
+	nowMillis := time.Now().UnixMilli()
+	expiredMillis := int64(DefaultExpired()) + nowMillis
+	if expiredNum, err := strconv.Atoi(expiredHeader); err == nil {
+		customMillis := int64(expiredNum)
+		if customMillis < 0 {
+			return 0
+		}
+		if customMillis > nowMillis {
+			expiredMillis = customMillis
+		}
+	}
+	return expiredMillis
 }
 
 // Duration 将一个标准的时间转换成适用于缓存时间的字符串

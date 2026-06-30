@@ -149,20 +149,19 @@ func (r *RequestHolder) execute() (string, *http.Response, error) {
 			return url, resp, err
 		}
 		loc := resp.Header.Get("Location")
-		newBody := io.NopCloser(bytes.NewBuffer(bodyBytes))
-
-		if strings.HasPrefix(loc, "http") {
-			return inner(method, loc, header, newBody, autoRedirect, depth+1)
-		}
-
+		nextURL := loc
 		if strings.HasPrefix(loc, "/") {
-			loc = fmt.Sprintf("%s://%s%s", req.URL.Scheme, req.URL.Host, loc)
-			return inner(method, loc, header, newBody, autoRedirect, depth+1)
+			nextURL = fmt.Sprintf("%s://%s%s", req.URL.Scheme, req.URL.Host, loc)
+		} else if !strings.HasPrefix(loc, "http") {
+			dirPath := path.Dir(req.URL.Path)
+			nextURL = fmt.Sprintf("%s://%s%s/%s", req.URL.Scheme, req.URL.Host, dirPath, loc)
 		}
+		// 关闭中间响应体, 避免连接无法归还连接池
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
 
-		dirPath := path.Dir(req.URL.Path)
-		loc = fmt.Sprintf("%s://%s%s/%s", req.URL.Scheme, req.URL.Host, dirPath, loc)
-		return inner(method, loc, header, newBody, autoRedirect, depth+1)
+		newBody := io.NopCloser(bytes.NewBuffer(bodyBytes))
+		return inner(method, nextURL, header, newBody, autoRedirect, depth+1)
 	}
 
 	return inner(r.method, r.url, r.header, r.body, r.redirect, 0)

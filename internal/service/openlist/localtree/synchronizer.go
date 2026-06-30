@@ -74,6 +74,10 @@ func (s *Synchronizer) Sync(prefix string, apiRefreshFlag bool) (total, added, d
 	defer s.Unlock()
 	s.apiRefreshFlag = apiRefreshFlag
 
+	if err := openlist.WaitProxyBelowBusy(context.Background()); err != nil {
+		return 0, 0, 0, fmt.Errorf("等待代理请求降到阈值以下: %w", err)
+	}
+
 	if err := s.InitSnapshot(prefix); err != nil {
 		return 0, 0, 0, fmt.Errorf("初始化快照异常: %w", err)
 	}
@@ -92,15 +96,22 @@ func (s *Synchronizer) Sync(prefix string, apiRefreshFlag bool) (total, added, d
 	}
 
 	// 每隔固定时间输出一下当前的同步进度
+	progressCtx, cancelProgress := context.WithCancel(context.Background())
+	defer cancelProgress()
 	ticker := time.NewTicker(time.Second * 10)
 	defer ticker.Stop()
 	go func() {
-		for range ticker.C {
-			var percent float64
-			if s.hasScanTotal > 0 {
-				percent = float64(s.hasScanFinish) / float64(s.hasScanTotal)
+		for {
+			select {
+			case <-progressCtx.Done():
+				return
+			case <-ticker.C:
+				var percent float64
+				if s.hasScanTotal > 0 {
+					percent = float64(s.hasScanFinish) / float64(s.hasScanTotal)
+				}
+				logf(colors.Purple, "预估同步进度 (已扫描/已发现任务数) => %d/%d (%.2f%%)", s.hasScanFinish, s.hasScanTotal, percent*100)
 			}
-			logf(colors.Purple, "预估同步进度 (已扫描/已发现任务数) => %d/%d (%.2f%%)", s.hasScanFinish, s.hasScanTotal, percent*100)
 		}
 	}()
 
@@ -144,9 +155,18 @@ func (s *Synchronizer) InitSnapshot(prefix string) error {
 	}
 
 	// 递归扫描目录树
+	const snapshotYieldEvery = 128
+	var walked int
 	err = filepath.Walk(scanDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return fmt.Errorf("无法访问路径 %s: %w", path, err)
+		}
+
+		walked++
+		if walked%snapshotYieldEvery == 0 && openlist.ProxyBusy() {
+			if err := openlist.WaitProxyBelowBusy(context.Background()); err != nil {
+				return err
+			}
 		}
 
 		// 获取相对于目录树根路径的相对路径
@@ -290,6 +310,10 @@ func (s *Synchronizer) handleSyncTasks(okTaskChan chan<- FileTask) {
 			case <-s.ctx.Done():
 				return s.ctx.Err()
 			default:
+				if err := openlist.WaitProxyBelowBusy(s.ctx); err != nil {
+					return err
+				}
+
 				// 根据用户配置忽略特定文件和目录
 				cfg := config.C.Openlist.LocalTreeGen
 				if !cfg.IsValidPrefix(task.Path) {
@@ -321,8 +345,18 @@ func (s *Synchronizer) handleSyncTasks(okTaskChan chan<- FileTask) {
 	}
 
 	// BFS
+	var closeTasksOnce sync.Once
+	closeToSyncTasks := func() {
+		closeTasksOnce.Do(func() { close(s.toSyncTasks) })
+	}
+
+	var workerWg sync.WaitGroup
 	for tasks := range s.toSyncTasks {
+		workerWg.Add(1)
+		batch := tasks
 		s.eg.Go(func() error {
+			defer workerWg.Done()
+
 			// 获取线程信号量
 			select {
 			case s.threadsSem <- struct{}{}:
@@ -336,14 +370,14 @@ func (s *Synchronizer) handleSyncTasks(okTaskChan chan<- FileTask) {
 			// 更新活跃任务数
 			defer func() {
 				if atomic.AddInt32(&s.activeTaskCount, -1) == 0 {
-					close(s.toSyncTasks)
+					closeToSyncTasks()
 				}
 			}()
 
-			return handleTasks(tasks)
+			return handleTasks(batch)
 		})
 	}
-
+	workerWg.Wait()
 	close(okTaskChan)
 }
 
@@ -356,6 +390,8 @@ func (s *Synchronizer) updateLocalTree(okTaskChan <-chan FileTask, total, added,
 		s.snapshot == nil {
 		return
 	}
+	defer func() { s.snapshot = nil }()
+
 	current := NewSnapshot()
 	*added, *deleted, *total = 0, 0, 0
 
@@ -393,18 +429,27 @@ func (s *Synchronizer) updateLocalTree(okTaskChan <-chan FileTask, total, added,
 	}
 
 	maxCount := config.C.Openlist.LocalTreeGen.AutoRemoveMaxCount
-	if len(toDelete) > maxCount {
-		logf(colors.Yellow, "过期文件数量 [%d] 超出最大限制 [%d], 跳过删除操作", len(toDelete), maxCount)
+	pending := len(toDelete)
+	if maxCount <= 0 && pending > 0 {
+		logf(colors.Yellow, "auto-remove-max-count 为 0, 跳过删除 %d 个过期文件", pending)
 		return
+	}
+	if maxCount > 0 && pending > maxCount {
+		logf(colors.Yellow, "过期文件数量 [%d] 超出单次最大限制 [%d], 本次分批删除 %d 个, 剩余 %d 个待后续同步清理",
+			pending, maxCount, maxCount, pending-maxCount)
+		toDelete = toDelete[:maxCount]
 	}
 
 	for _, path := range toDelete {
+		if len(toDelete) > 100 && *deleted%100 == 0 && openlist.ProxyBusy() {
+			if err := openlist.WaitProxyBelowBusy(s.ctx); err != nil {
+				return
+			}
+		}
 		if err := files.ReleasePath(path); err != nil {
 			logf(colors.Red, "删除过期文件失败: %v", err)
 			continue
 		}
 		*deleted++
 	}
-
-	s.snapshot = nil
 }

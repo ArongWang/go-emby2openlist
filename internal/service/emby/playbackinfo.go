@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/config"
+	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/service/path"
 	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/util/https"
 	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/util/jsons"
 	"github.com/AmbitiousJun/go-emby2openlist/v2/internal/util/logs"
@@ -110,9 +111,9 @@ func TransferPlaybackInfo(c *gin.Context) {
 			return haveReturned
 		}
 
-		// 如果是本地媒体, 不处理
+		// 如果是本地媒体或不在代理范围内, 不修改 PlaybackInfo, 交还 Emby 原逻辑
 		embyPath, _ := source.Attr("Path").String()
-		if config.C.Emby.IsLocalMediaPath(embyPath) {
+		if config.C.Emby.IsLocalMediaPath(embyPath) || !path.NeedsOpenlistProxy(embyPath) {
 			return nil
 		}
 
@@ -204,10 +205,10 @@ func handleSpecialPlayback(c *gin.Context, itemInfo ItemInfo) bool {
 		iis, _ := value.Attr("IsInfiniteStream").Bool()
 		flag := iis
 
-		// 本地媒体
-		path, _ := value.Attr("Path").String()
-		if config.C.Emby.IsLocalMediaPath(path) {
-			logs.Info("本地媒体: %s, 回源处理", path)
+		// 本地媒体或不在 mount-path / emby2openlist 范围内, 交还 Emby 原逻辑
+		embyPath, _ := value.Attr("Path").String()
+		if config.C.Emby.IsLocalMediaPath(embyPath) || !path.NeedsOpenlistProxy(embyPath) {
+			logs.Info("交还 Emby 原逻辑: %s", embyPath)
 			flag = true
 		}
 
