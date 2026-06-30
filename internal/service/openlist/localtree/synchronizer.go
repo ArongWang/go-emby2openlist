@@ -54,6 +54,9 @@ type Synchronizer struct {
 	// apiRefreshFlag 标记是否需要强制刷新远程缓存
 	apiRefreshFlag bool
 
+	// skippedDirs 本次同步中 openlist 列目录失败的目录, 避免误删其本地缓存
+	skippedDirs sync.Map
+
 	sync.Mutex
 }
 
@@ -73,6 +76,7 @@ func (s *Synchronizer) Sync(prefix string, apiRefreshFlag bool) (total, added, d
 	}
 	defer s.Unlock()
 	s.apiRefreshFlag = apiRefreshFlag
+	s.skippedDirs = sync.Map{}
 
 	if err := openlist.WaitProxyBelowBusy(context.Background()); err != nil {
 		return 0, 0, 0, fmt.Errorf("等待代理请求降到阈值以下: %w", err)
@@ -91,8 +95,16 @@ func (s *Synchronizer) Sync(prefix string, apiRefreshFlag bool) (total, added, d
 
 	// 读取根目录放置到任务通道中
 	s.activeTaskCount = 0
+	go s.handleSyncTasks(okTaskChan)
+
 	if err := s.walkDir2SyncTasks(prefix); err != nil {
-		return 0, 0, 0, fmt.Errorf("获取 openlist 根目录异常: %w", err)
+		logf(colors.Yellow, "扫描 openlist 根目录异常 [%s]: %v, 已跳过", prefix, err)
+		if prefix != "" && prefix != "/" {
+			s.markSkippedDir(prefix)
+		}
+	}
+	if atomic.LoadInt32(&s.activeTaskCount) == 0 {
+		close(s.toSyncTasks)
 	}
 
 	// 每隔固定时间输出一下当前的同步进度
@@ -115,9 +127,6 @@ func (s *Synchronizer) Sync(prefix string, apiRefreshFlag bool) (total, added, d
 		}
 	}()
 
-	// 执行同步任务
-	go s.handleSyncTasks(okTaskChan)
-
 	// 更新快照和目录树
 	s.eg.Go(func() error {
 		s.updateLocalTree(okTaskChan, &total, &added, &deleted)
@@ -127,6 +136,15 @@ func (s *Synchronizer) Sync(prefix string, apiRefreshFlag bool) (total, added, d
 	// 等待任务完成
 	if err := s.eg.Wait(); err != nil {
 		return 0, 0, 0, fmt.Errorf("同步异常: %w", err)
+	}
+
+	skipped := 0
+	s.skippedDirs.Range(func(_, _ any) bool {
+		skipped++
+		return true
+	})
+	if skipped > 0 {
+		logf(colors.Yellow, "本次同步跳过 %d 个无法访问的 openlist 目录", skipped)
 	}
 	return
 }
@@ -159,7 +177,8 @@ func (s *Synchronizer) InitSnapshot(prefix string) error {
 	var walked int
 	err = filepath.Walk(scanDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
-			return fmt.Errorf("无法访问路径 %s: %w", path, err)
+			logf(colors.Yellow, "跳过本地路径 %s: %v", path, err)
+			return filepath.SkipDir
 		}
 
 		walked++
@@ -172,7 +191,8 @@ func (s *Synchronizer) InitSnapshot(prefix string) error {
 		// 获取相对于目录树根路径的相对路径
 		relPath, err := filepath.Rel(s.baseDir, path)
 		if err != nil {
-			return fmt.Errorf("无法获取相对路径 %s: %w", path, err)
+			logf(colors.Yellow, "跳过本地路径 %s: %v", path, err)
+			return nil
 		}
 		if relPath == "." {
 			return nil
@@ -258,11 +278,15 @@ func (s *Synchronizer) handleSyncTasks(okTaskChan chan<- FileTask) {
 	handleDir := func(task FileTask) error {
 		localAbsPath := filepath.Join(s.baseDir, strings.TrimPrefix(task.LocalPath, "/"))
 		if err := os.MkdirAll(localAbsPath, os.ModePerm); err != nil {
-			return fmt.Errorf("初始化目录异常 [%s]: %w", localAbsPath, err)
+			s.markSkippedDir(task.Path)
+			logf(colors.Yellow, "跳过目录 [%s]: 初始化本地目录失败: %v", task.Path, err)
+			return nil
 		}
 
 		if err := s.walkDir2SyncTasks(task.Path); err != nil {
-			return fmt.Errorf("扫描 openlist 目录异常 [%s]: %w", task.Path, err)
+			s.markSkippedDir(task.Path)
+			logf(colors.Yellow, "跳过目录 [%s]: %v", task.Path, err)
+			return nil
 		}
 		return nil
 	}
@@ -330,7 +354,9 @@ func (s *Synchronizer) handleSyncTasks(okTaskChan chan<- FileTask) {
 					}
 				} else {
 					if err := handleFile(&task); err != nil {
-						return err
+						logf(colors.Yellow, "跳过文件 [%s]: %v", task.Path, err)
+						atomic.AddInt64(&s.hasScanFinish, 1)
+						continue
 					}
 				}
 
@@ -423,6 +449,9 @@ func (s *Synchronizer) updateLocalTree(okTaskChan <-chan FileTask, total, added,
 		if _, exists := current.Check(path); exists {
 			continue
 		}
+		if s.isUnderSkippedDir(path) {
+			continue
+		}
 
 		path = strings.TrimPrefix(path, "/")
 		toDelete = append(toDelete, filepath.Join(s.baseDir, path))
@@ -452,4 +481,32 @@ func (s *Synchronizer) updateLocalTree(okTaskChan <-chan FileTask, total, added,
 		}
 		*deleted++
 	}
+}
+
+func (s *Synchronizer) markSkippedDir(path string) {
+	path = urls.TransferSlash(path)
+	if path == "" {
+		return
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	s.skippedDirs.Store(path, struct{}{})
+}
+
+func (s *Synchronizer) isUnderSkippedDir(path string) bool {
+	path = urls.TransferSlash(path)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	under := false
+	s.skippedDirs.Range(func(key, _ any) bool {
+		prefix := key.(string)
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			under = true
+			return false
+		}
+		return true
+	})
+	return under
 }
